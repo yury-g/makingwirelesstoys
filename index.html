@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Koi Pond</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { overflow: hidden; background: #000; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="pond"></canvas>
+<script>
+const canvas = document.getElementById('pond');
+const ctx = canvas.getContext('2d');
+
+let W, H;
+const mouse = { x: -1000, y: -1000 };
+
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+canvas.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+canvas.addEventListener('mouseleave', () => { mouse.x = -1000; mouse.y = -1000; });
+
+// --- Lily Pads ---
+class LilyPad {
+  constructor() {
+    this.x = Math.random() * W;
+    this.y = Math.random() * H;
+    this.r = 25 + Math.random() * 30;
+    this.rot = Math.random() * Math.PI * 2;
+    this.gapAngle = Math.random() * Math.PI * 2;
+    this.phase = Math.random() * Math.PI * 2;
+    this.shade = Math.random() * 0.15;
+  }
+
+  draw(t) {
+    const bobY = Math.sin(t * 0.001 + this.phase) * 2;
+    ctx.save();
+    ctx.translate(this.x, this.y + bobY);
+    ctx.rotate(this.rot);
+
+    // Pad
+    ctx.beginPath();
+    ctx.arc(0, 0, this.r, this.gapAngle + 0.2, this.gapAngle + Math.PI * 2 - 0.2);
+    ctx.lineTo(0, 0);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(${34 + this.shade * 100}, ${120 + this.shade * 60}, ${34 + this.shade * 40}, 0.7)`;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(20, 80, 20, 0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Vein lines
+    for (let i = 0; i < 5; i++) {
+      const a = this.gapAngle + 0.4 + i * (Math.PI * 2 - 0.8) / 5;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * this.r * 0.85, Math.sin(a) * this.r * 0.85);
+      ctx.strokeStyle = 'rgba(20, 90, 20, 0.3)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // Optional flower
+    if (this.shade > 0.1) {
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI / 3 + t * 0.0002;
+        const px = Math.cos(a) * 8;
+        const py = Math.sin(a) * 8;
+        ctx.ellipse(px, py, 6, 3, a, 0, Math.PI * 2);
+      }
+      ctx.fillStyle = 'rgba(255, 200, 220, 0.8)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, 0, 4, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 230, 100, 0.9)';
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+}
+
+// --- Ripple ---
+class Ripple {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+    this.r = 5;
+    this.maxR = 30 + Math.random() * 20;
+    this.alpha = 0.4;
+  }
+  update() {
+    this.r += 0.5;
+    this.alpha *= 0.97;
+  }
+  draw() {
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(180, 220, 240, ${this.alpha})`;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  get alive() { return this.alpha > 0.02 && this.r < this.maxR; }
+}
+
+// --- Koi Fish ---
+class Koi {
+  constructor() {
+    this.x = Math.random() * W;
+    this.y = Math.random() * H;
+    this.size = 20 + Math.random() * 20;
+    this.speed = 0.8 + Math.random() * 0.8;
+    this.angle = Math.random() * Math.PI * 2;
+    this.turnSpeed = 0;
+    this.targetTurn = 0;
+    this.turnTimer = 0;
+    this.tailPhase = Math.random() * Math.PI * 2;
+    this.tailSpeed = 3 + Math.random() * 2;
+
+    // Distinct koi color palettes
+    const palettes = [
+      { body: '#F4722B', spots: '#FFFFFF', belly: '#FFD6A0', name: 'orange' },
+      { body: '#FFFFFF', spots: '#E63946', belly: '#FFF5F0', name: 'white-red' },
+      { body: '#FFB703', spots: '#FFFFFF', belly: '#FFF3D0', name: 'gold' },
+      { body: '#E63946', spots: '#FFFFFF', belly: '#FFB3B3', name: 'red' },
+      { body: '#FFFFFF', spots: '#2B2D42', belly: '#F0F0F0', name: 'white-black' },
+      { body: '#F4722B', spots: '#2B2D42', belly: '#FFD6A0', name: 'orange-black' },
+      { body: '#FFD700', spots: '#F4722B', belly: '#FFFACD', name: 'yellow' },
+    ];
+    this.palette = palettes[Math.floor(Math.random() * palettes.length)];
+
+    // Generate random spot positions
+    this.spots = [];
+    const numSpots = 3 + Math.floor(Math.random() * 4);
+    for (let i = 0; i < numSpots; i++) {
+      this.spots.push({
+        offset: -0.3 + Math.random() * 0.8,  // along body length
+        side: (Math.random() - 0.5) * 0.6,     // lateral offset
+        size: 0.15 + Math.random() * 0.2
+      });
+    }
+
+    this.trail = [];
+  }
+
+  update(t, dt) {
+    // Wander: periodically pick a new turn direction
+    this.turnTimer -= dt;
+    if (this.turnTimer <= 0) {
+      this.targetTurn = (Math.random() - 0.5) * 1.5;
+      this.turnTimer = 1000 + Math.random() * 3000;
+    }
+
+    // Smooth turn
+    this.turnSpeed += (this.targetTurn - this.turnSpeed) * 0.02;
+
+    // Edge avoidance
+    const margin = 80;
+    if (this.x < margin) this.turnSpeed += 0.03;
+    if (this.x > W - margin) this.turnSpeed -= 0.03;
+    if (this.y < margin) {
+      if (Math.sin(this.angle) < 0) this.turnSpeed += 0.03;
+    }
+    if (this.y > H - margin) {
+      if (Math.sin(this.angle) > 0) this.turnSpeed -= 0.03;
+    }
+
+    // Flee from mouse
+    const dx = this.x - mouse.x;
+    const dy = this.y - mouse.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    if (dist < 150) {
+      const fleeAngle = Math.atan2(dy, dx);
+      let angleDiff = fleeAngle - this.angle;
+      while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+      while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+      this.turnSpeed += angleDiff * 0.05;
+      this.speed = Math.min(this.speed + 0.1, 3);
+    } else {
+      this.speed += (1.0 - this.speed) * 0.01;
+    }
+
+    this.angle += this.turnSpeed * dt * 0.002;
+    this.x += Math.cos(this.angle) * this.speed;
+    this.y += Math.sin(this.angle) * this.speed;
+
+    // Wrap with margin
+    if (this.x < -50) this.x = W + 50;
+    if (this.x > W + 50) this.x = -50;
+    if (this.y < -50) this.y = H + 50;
+    if (this.y > H + 50) this.y = -50;
+
+    // Trail for ripples
+    this.tailPhase += this.tailSpeed * dt * 0.003;
+
+    this.trail.push({ x: this.x, y: this.y });
+    if (this.trail.length > 5) this.trail.shift();
+  }
+
+  draw(t) {
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.angle);
+
+    const s = this.size;
+    const tailWag = Math.sin(this.tailPhase) * 0.4;
+
+    // --- Tail fin ---
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.5, 0);
+    const tailX = -s * 1.3;
+    const tailSpread = s * 0.55;
+    ctx.quadraticCurveTo(-s * 0.8, tailWag * s * 0.3 + tailSpread * 0.3,
+                          tailX + tailWag * s * 0.2, tailSpread);
+    ctx.quadraticCurveTo(-s * 1.0, tailWag * s * 0.1,
+                          tailX + tailWag * s * 0.2, -tailSpread);
+    ctx.quadraticCurveTo(-s * 0.8, tailWag * s * 0.3 - tailSpread * 0.3,
+                          -s * 0.5, 0);
+    ctx.fillStyle = this.palette.body;
+    ctx.globalAlpha = 0.85;
+    ctx.fill();
+
+    // --- Body ---
+    ctx.beginPath();
+    ctx.ellipse(0, 0, s, s * 0.4, 0, 0, Math.PI * 2);
+    ctx.fillStyle = this.palette.body;
+    ctx.globalAlpha = 1;
+    ctx.fill();
+
+    // Belly highlight
+    ctx.beginPath();
+    ctx.ellipse(s * 0.1, s * 0.05, s * 0.6, s * 0.18, 0.1, 0, Math.PI * 2);
+    ctx.fillStyle = this.palette.belly;
+    ctx.globalAlpha = 0.5;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // --- Spots / Patches ---
+    ctx.save();
+    // Clip to body shape
+    ctx.beginPath();
+    ctx.ellipse(0, 0, s, s * 0.4, 0, 0, Math.PI * 2);
+    ctx.clip();
+
+    for (const spot of this.spots) {
+      ctx.beginPath();
+      const sx = spot.offset * s;
+      const sy = spot.side * s;
+      ctx.ellipse(sx, sy, s * spot.size, s * spot.size * 0.7, 0.3, 0, Math.PI * 2);
+      ctx.fillStyle = this.palette.spots;
+      ctx.globalAlpha = 0.75;
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.globalAlpha = 1;
+
+    // --- Dorsal fin ---
+    ctx.beginPath();
+    ctx.moveTo(s * 0.1, -s * 0.35);
+    ctx.quadraticCurveTo(0, -s * 0.6, -s * 0.3, -s * 0.38);
+    ctx.lineTo(-s * 0.1, -s * 0.32);
+    ctx.closePath();
+    ctx.fillStyle = this.palette.body;
+    ctx.globalAlpha = 0.6;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // --- Pectoral fins ---
+    const finWag = Math.sin(this.tailPhase * 0.7) * 0.2;
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.translate(s * 0.2, side * s * 0.3);
+      ctx.rotate(side * (0.6 + finWag));
+      ctx.beginPath();
+      ctx.ellipse(0, 0, s * 0.35, s * 0.12, 0, 0, Math.PI * 2);
+      ctx.fillStyle = this.palette.body;
+      ctx.globalAlpha = 0.5;
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+
+    // --- Eye ---
+    ctx.beginPath();
+    ctx.arc(s * 0.7, -s * 0.1, s * 0.1, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(s * 0.72, -s * 0.1, s * 0.05, 0, Math.PI * 2);
+    ctx.fillStyle = '#1a1a2e';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(s * 0.7, s * 0.1, s * 0.1, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(s * 0.72, s * 0.1, s * 0.05, 0, Math.PI * 2);
+    ctx.fillStyle = '#1a1a2e';
+    ctx.fill();
+
+    // --- Mouth line ---
+    ctx.beginPath();
+    ctx.arc(s * 0.9, 0, s * 0.08, 0.3, -0.3, true);
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
+// --- Caustics (light patterns on pond floor) ---
+class Caustic {
+  constructor() {
+    this.reset();
+  }
+  reset() {
+    this.x = Math.random() * W;
+    this.y = Math.random() * H;
+    this.size = 20 + Math.random() * 40;
+    this.alpha = 0;
+    this.maxAlpha = 0.03 + Math.random() * 0.04;
+    this.phase = Math.random() * Math.PI * 2;
+    this.speed = 0.0005 + Math.random() * 0.001;
+  }
+  update(t) {
+    this.alpha = (Math.sin(t * this.speed + this.phase) * 0.5 + 0.5) * this.maxAlpha;
+  }
+  draw() {
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(180, 230, 255, ${this.alpha})`;
+    ctx.fill();
+  }
+}
+
+// --- Init ---
+const lilyPads = Array.from({ length: 6 }, () => new LilyPad());
+const fish = Array.from({ length: 7 }, () => new Koi());
+const caustics = Array.from({ length: 30 }, () => new Caustic());
+let ripples = [];
+let lastTime = 0;
+let rippleTimer = 0;
+
+function drawBackground() {
+  const grad = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.7);
+  grad.addColorStop(0, '#1a5c4c');
+  grad.addColorStop(0.5, '#0e4a3a');
+  grad.addColorStop(1, '#072e22');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function animate(time) {
+  const dt = Math.min(time - lastTime, 50);
+  lastTime = time;
+
+  drawBackground();
+
+  // Caustics
+  for (const c of caustics) {
+    c.update(time);
+    c.draw();
+  }
+
+  // Update fish
+  for (const f of fish) {
+    f.update(time, dt);
+  }
+
+  // Spawn ripples from fish
+  rippleTimer += dt;
+  if (rippleTimer > 300) {
+    rippleTimer = 0;
+    const f = fish[Math.floor(Math.random() * fish.length)];
+    ripples.push(new Ripple(f.x + (Math.random() - 0.5) * 10, f.y + (Math.random() - 0.5) * 10));
+  }
+
+  // Ripples
+  ripples = ripples.filter(r => r.alive);
+  for (const r of ripples) {
+    r.update();
+    r.draw();
+  }
+
+  // Draw fish (sorted by y for simple depth)
+  fish.sort((a, b) => a.y - b.y);
+  for (const f of fish) {
+    f.draw(time);
+  }
+
+  // Lily pads on top
+  for (const lp of lilyPads) {
+    lp.draw(time);
+  }
+
+  // Vignette
+  const vignette = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.75);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)');
+  vignette.addColorStop(1, 'rgba(0,0,0,0.4)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, W, H);
+
+  requestAnimationFrame(animate);
+}
+
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
